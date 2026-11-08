@@ -159,6 +159,7 @@ Nada de esto hace falta, pero sigue funcionando (y si una variable tiene valor, 
 | `AUTO_ASSETS` | `audio`, `video` o `audio,video`. |
 | `TG_BOT_TOKEN`, `TG_CHAT_ID`, `TG_TOPIC_ID` | Avisos por Telegram. |
 | `AI_URL` | Opcional. Servidor de IA compatible con OpenAI (llama.cpp, Ollama, LM Studio…), p. ej. `http://host.docker.internal:11434`. Confirma los candidatos dudosos (nota 0,6–0,75) para que no haga falta revisarlos a mano. Vacío = sin IA. |
+| `MUSICBRAINZ` | `on` por defecto. En películas y series (no anime) pregunta primero a MusicBrainz cuál es el tema oficial de la banda sonora (vía Wikidata, con el `tmdbid` de la carpeta) y lo baja del canal oficial «Artista - Topic». En películas cambia los temas automáticos que no sean esa pista (con copia en `backups/`). `off` = como antes. |
 
 ## Licencia
 

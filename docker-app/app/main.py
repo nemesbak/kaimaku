@@ -27,8 +27,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 try:
+    from app import musicbrainz as mbz
     from app import setup_core as sc
 except ImportError:  # ejecutado fuera del paquete (pruebas)
+    import musicbrainz as mbz  # type: ignore[no-redef]
     import setup_core as sc  # type: ignore[no-redef]
 
 # ---------------------------------------------------------------------------
@@ -1029,7 +1031,9 @@ def revalidate_installed() -> list[str]:
         dropped: list[tuple[str, float, str]] = []
         for asset, rel in (("audio", THEME_AUDIO), ("video", THEME_VIDEO)):
             src = item.get(f"{asset}_source")
-            if not src or src.get("manual"):
+            # Lo de MusicBrainz es la pista oficial: su título ("Main Title") no lleva el
+            # nombre de la obra y la puntuación de YouTube lo tiraría.
+            if not src or src.get("manual") or src.get("mb"):
                 continue
             # Misma nota que al instalar: la duracion tambien cuenta (sin ella, lo recien
             # instalado quedaba ~0,1 por debajo y la revalidacion lo borraba).
@@ -1127,6 +1131,92 @@ def ai_pick(item: dict[str, Any], candidates: list[dict[str, Any]], min_score: f
     return None
 
 
+# ---------------------------------------------------------------------------
+# MusicBrainz (v1.9): para películas y series que no son anime, primero se pregunta
+# QUÉ canción es el tema (banda sonora oficial) y se busca esa pista exacta.
+# - Si falta el audio: se instala la pista oficial (si YouTube la tiene).
+# - En películas con tema automático que no es esa pista: se cambia por la oficial
+#   (con copia en backups/). Solo pistas de cabecera fiables ("Main Title",
+#   "Opening"...), nunca la «pista 1» de la banda sonora.
+# Cada obra se consulta una vez (y otra a los 30 días si no había nada); como mucho
+# MB_PER_SCAN obras por escaneo para respetar el límite de MusicBrainz (1/s).
+# ---------------------------------------------------------------------------
+
+MB_ENABLED = os.environ.get("MUSICBRAINZ", "on").strip().lower() not in ("0", "off", "no", "false")
+MB_PER_SCAN = int(os.environ.get("MB_PER_SCAN", "150"))
+MB_RECHECK_DAYS = 30
+
+
+def _mb_search(query: str) -> list[dict[str, Any]]:
+    return _auto_search_one_query(query)
+
+
+def musicbrainz_pass() -> tuple[list[str], set[str]]:
+    names: list[str] = []
+    roots: set[str] = set()
+    if not MB_ENABLED:
+        return names, roots
+    recheck_before = time.time() - MB_RECHECK_DAYS * 86400
+    budget = MB_PER_SCAN
+    for item in media_items():
+        if budget <= 0:
+            break
+        dest = Path(item["path"])
+        root = root_for(dest)
+        if root is None or is_anime_library(root.name) or is_anime_library(library_ref(root)["label"]):
+            continue
+        stored = item_state(item["id"])
+        audio = item.get("audio_source") or {}
+        if audio.get("manual") or audio.get("mb"):
+            continue
+        missing = not item.get("has_audio")
+        # Series: su cabecera suele ser la sintonía doblada; solo se usa MusicBrainz si no hay nada.
+        if item.get("kind") == "series" and not missing:
+            continue
+        checked = stored.get("mb_checked")
+        if checked and (stored.get("mb_theme") or _ts(checked) > recheck_before):
+            continue
+        budget -= 1
+        name, year = parse_folder_name(dest.name)
+        tmdb = re.search(r"\[tmdbid-(\d+)\]", dest.name)
+        try:
+            theme = mbz.find_theme(name, year, tmdb.group(1) if tmdb else None, item.get("kind") or "movie")
+        except Exception:
+            continue  # Wikidata/MusicBrainz caído: se reintenta en el siguiente escaneo
+        update_item_state(item["id"], mb_checked=now_iso(), mb_theme=theme)
+        if not theme:
+            continue
+        if not missing:
+            if theme["how"] == "pista1" or mbz.norm(theme["track"]) in mbz.norm(audio.get("title")):
+                continue  # ya es esa pista, o MusicBrainz no sabe con seguridad cuál es la cabecera
+        try:
+            video = mbz.youtube_match(theme, _mb_search, yt_dlp_json)
+        except Exception:
+            video = None
+        if not video:
+            continue
+        url = video.get("webpage_url") or video.get("url") or f"https://www.youtube.com/watch?v={video['id']}"
+        job = Job(id=uuid.uuid4().hex[:12], url=url, destination=item["path"], assets=["audio"])
+        job.result["refresh"] = False
+        prune_jobs()
+        jobs[job.id] = job
+        try:
+            run_install(job, source={
+                "id": video["id"], "title": video.get("title"), "uploader": video.get("channel") or video.get("uploader"),
+                "url": url, "duration": video.get("duration"), "mb": True,
+                "mb_track": f'{theme["artist"]} - {theme["track"]}', "mb_via": theme["via"],
+            })
+            job.status = "done"
+            names.append(f"{item['name']} (MusicBrainz: {theme['track']}{'' if missing else ', sustituye'})")
+            roots.add(item["root"])
+            emit_event({"type": "scan_progress", "item": item["name"], "outcome": "installed"})
+            time.sleep(20)  # rafagas de descargas = 403 de YouTube
+        except Exception as exc:
+            job.status = "failed"
+            job_log(job, f"ERROR: {exc}")
+    return names, roots
+
+
 def run_auto_scan(trigger: str = "schedule") -> dict[str, Any]:
     if not scan_lock.acquire(blocking=False):
         return {"skipped": "already running"}
@@ -1144,6 +1234,9 @@ def run_auto_scan(trigger: str = "schedule") -> dict[str, Any]:
 
         recheck_before = time.time() - REVIEW_RECHECK_DAYS * 86400
         removed_names = revalidate_installed()
+        mb_names, mb_roots = musicbrainz_pass()
+        installed_names += mb_names
+        touched_libraries |= mb_roots
         for item in media_items():
             needed = [a for a in auto_assets if not item.get(f"has_{a}")]
             if not needed:
@@ -1197,7 +1290,8 @@ def run_auto_scan(trigger: str = "schedule") -> dict[str, Any]:
             # Solo falta el video y se sabe de que video salio el audio: ese va
             # primero, para que audio e intro sean la misma pieza.
             audio_src = item.get("audio_source") or {}
-            if needed == ["video"] and audio_src.get("url"):
+            # (El audio de MusicBrainz suele ser un vídeo «- Topic» con la portada fija: no sirve de intro.)
+            if needed == ["video"] and audio_src.get("url") and not audio_src.get("mb"):
                 same = {"id": audio_src.get("id"), "title": audio_src.get("title"),
                         "uploader": audio_src.get("uploader"), "webpage_url": audio_src["url"], "score": 1.0}
                 qualifying = [same] + [c for c in qualifying if c["webpage_url"] != audio_src["url"]][:2]
