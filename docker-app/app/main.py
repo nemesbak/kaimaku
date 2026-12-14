@@ -342,13 +342,20 @@ JUNK_TERMS = (
     "unofficial", "no oficial", "karaoke", "gameplay", "walkthrough",
     # "Opening to X 2023 Blu-ray" = los anuncios del principio del disco; "logos" = logos de estudio.
     "opening to", "logos", "blu ray", "dvd", "vhs",
+    # Audiolibros con el mismo titulo (2026-12-14: Possession -> "Possession |
+    # Opening Credits (1 of 16) | C.J. Archer", un narrador leyendo).
+    "audiobook", "audio book", "audiolibro", "audio libro", "audiodrama", "audio drama", "narrated", "narrado",
+    "unabridged", "read by", "leido por", "book trailer",
 )
+# "(1 of 16)", "parte 3 de 12": trozos de audiolibro o lista de reproduccion.
+# Se aplica sobre el titulo ya normalizado (sin parentesis).
+PART_OF_RE = re.compile(r"(?:^| )\d+ (?:of|de) \d+(?: |$)")
 # Fuera de anime un videoclip/letra es casi siempre otra cancion con el mismo
 # nombre (2026-11-04: Gold -> "GOLDEN" de KPop Demon Hunters, The Killer ->
 # Mr. Brightside). En anime "OP sub espanol + lyrics" si suele ser el bueno.
 MUSIC_VIDEO_TERMS = ("music video", "video oficial", "official video", "lyric video", "visualizer", "lyrics", "letra", "official audio")
 # Canales que suben "bandas sonoras" inventadas con el nombre de cada estreno.
-JUNK_CHANNELS = ("popcorn tracks", "ost obsession")
+JUNK_CHANNELS = ("popcorn tracks", "ost obsession", "inaudio", "audiobooks", "audiobook", "audiolibros", "audible")
 # Fuera de anime, un vídeo de dibujos es casi siempre otra obra con el mismo nombre (Lupin III vs Lupin 2021).
 ANIMATION_TERMS = ("anime", "dibujos", "dibujos animados", "animada", "animado", "animation", "animated", "cartoon", "caricatura", "manga")
 SEASON_RE = re.compile(r"\b(?:season|temporada|s)\s?0*([2-9]|\d{2})\b")
@@ -434,7 +441,7 @@ def score_auto_candidate(name: str, year: int | None, video: dict[str, Any], ani
         score += 0.10
     if duration and duration > 360:
         score -= 0.25
-    if (has_term(title, JUNK_TERMS) or has_term(channel, JUNK_CHANNELS) or (not anime and has_term(title, ANIMATION_TERMS))
+    if (has_term(title, JUNK_TERMS) or has_term(channel, JUNK_CHANNELS) or PART_OF_RE.search(title) or (not anime and has_term(title, ANIMATION_TERMS))
             or (not anime and has_term(title, MUSIC_VIDEO_TERMS))):
         score -= 0.30  # "anime opening" fuera de una biblioteca de anime = fan-made ("Cars 3 Anime Opening")
     elif (not anime and year and year >= 2000 and not has_term(item_name, ("iii", "3"))
