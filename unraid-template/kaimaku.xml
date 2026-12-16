@@ -13,7 +13,7 @@
   <Category>MediaApp:Video Tools:</Category>
   <WebUI>http://[IP]:[PORT:8098]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/nemesbak/kaimaku/main/unraid-template/kaimaku.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/nemesbak/kaimaku/main/icon.svg</Icon>
+  <Icon>https://raw.githubusercontent.com/nemesbak/kaimaku/main/icon.png</Icon>
   <ExtraParams>--add-host=host.docker.internal:host-gateway</ExtraParams>
   <DonateText/>
   <DonateLink/>
