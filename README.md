@@ -9,7 +9,7 @@ Instala automáticamente los openings/temas (`theme-music/song1.mp3` y `backdrop
 
 Elige cómo instalarlo: [Docker Compose](#instalar) (cualquier sistema), [Portainer](#-portainer) o [Unraid](#️-unraid).
 
-![Captura de Kaimaku](docs/screenshot.png)
+![Captura de Kaimaku](docs/screenshot.jpg)
 
 ## Instalar
 
@@ -100,9 +100,14 @@ Activa la reproducción en cada cliente: en Jellyfin/Emby, **Ajustes → Pantall
 
 **En segundo plano:** cada pocas horas (12 por defecto, se cambia en 🛠) Kaimaku recorre tus bibliotecas. Para cada serie o película sin tema busca en YouTube, puntúa los resultados (castellano, canal oficial, coincidencia de título y año, duración, que sea una cabecera y no un tráiler o un clip...) y:
 - si el mejor candidato es fiable, lo instala solo y refresca la biblioteca en Jellyfin/Emby;
+- si duda (nota entre 0,6 y 0,75) y has puesto una IA local en `AI_URL`, le pregunta si ese vídeo es de verdad la cabecera de esa serie o película, y solo instala si dice que sí;
 - si no, lo marca como **revisión** (👀 en el póster) sin instalar nada dudoso.
 
+Además, en cada escaneo **vuelve a puntuar lo ya instalado**: si un tema no supera el listón actual (por ejemplo, una canción de otra serie con el mismo nombre), lo quita, guarda una copia 30 días y busca otro. Lo que instalas tú a mano no lo toca nunca.
+
 **En la web:** parrilla de pósters con filtros por biblioteca y estado. Al abrir una serie o película ves lo instalado y los candidatos (miniatura, canal, duración y barra de confianza); eliges uno o buscas/pegas tu propio enlace y pulsas **Instalar**. **Escanear ahora** lanza el escaneo en el momento, y **🕘 Actividad** muestra el progreso en vivo.
+
+![Ficha de una película con sus candidatos](docs/detalle.jpg)
 
 Opcional: en 🛠 puedes poner un bot de Telegram para recibir un resumen de cada escaneo (solo cuando hubo algo que contar).
 
