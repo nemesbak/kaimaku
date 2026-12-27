@@ -336,7 +336,7 @@ SUBS_TERMS = ("sub", "sub espanol", "subtitulado", "subtitulada", "lyrics", "let
 OFFICIAL_TITLE_TERMS = ("official", "oficial", "crunchyroll", "aniplex", "toho")
 JUNK_TERMS = (
     "reaction", "cover", "piano", "amv", "nightcore", "review", "trailer", "teaser", "clip", "escena", "scene",
-    "completa", "full movie", "pelicula completa", "fandub", "shorts", "parody", "parodia", "fanmade", "fan made",
+    "completa", "full movie", "pelicula completa", "fandub", "shorts", "parody", "parodia", "fanmade", "fan made", "fan concept", "concept", "imagined", "reimagining",
     "spot", "tv spot", "anuncio", "avance", "promo", "featurette", "videoclip", "making of", "como se hizo", "behind the scenes",
     "style", "homage", "reimagined", "fan edit",
     "unofficial", "no oficial", "karaoke", "gameplay", "walkthrough",
@@ -603,8 +603,28 @@ def _auto_search_one_query(query: str) -> list[dict[str, Any]]:
     return videos
 
 
+def year_from_contents(folder: Path) -> int | None:
+    """Sonarr/Radarr ponen el año en el nombre de los archivos aunque la carpeta no lo lleve
+    (2026-12-28: «Harry Potter [tvdbid-433637]» = la serie de 2026, no las películas)."""
+    try:
+        names = [e.name for e in os.scandir(folder) if e.is_file()]
+        for sub in os.scandir(folder):
+            if sub.is_dir() and sub.name.lower().startswith(("season", "temporada")):
+                names += [e.name for e in os.scandir(sub.path) if e.is_file()]
+                break
+    except OSError:
+        return None
+    for n in names:
+        m = re.search(r"\((19\d{2}|20\d{2})\)", n)
+        if m:
+            return int(m.group(1))
+    return None
+
+
 def auto_search_candidates(destination: Path, limit: int = 8) -> tuple[str, int | None, list[dict[str, Any]]]:
     name, year = parse_folder_name(destination.name)
+    if year is None:
+        year = year_from_contents(destination)
     root = root_for(destination)
     # La carpeta (anime/) o el nombre de la biblioteca en Jellyfin ("Anime") deciden.
     anime = root is None or is_anime_library(root.name) or is_anime_library(library_ref(root)["label"])
@@ -1456,6 +1476,26 @@ def startup() -> None:
     prune_backups()
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=auto_scan_loop, daemon=True).start()
+    threading.Thread(target=ytdlp_update_loop, daemon=True).start()
+
+
+YTDLP_UPDATE_HOURS = float(os.environ.get("YTDLP_UPDATE_HOURS", "24"))
+
+
+def ytdlp_update_loop() -> None:
+    """Actualiza yt-dlp (y su resolvedor de JS) cada día en /data, sin rehacer la imagen.
+    Sin esto, cuando YouTube cambia algo, todas las descargas fallan hasta la siguiente versión."""
+    time.sleep(60)
+    while True:
+        try:
+            proc = run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check",
+                        "--upgrade", "--user", "yt-dlp", "yt-dlp-ejs"])
+            ver = run([sys.executable, "-m", "yt_dlp", "--version"])
+            msg = (ver.stdout or "").strip() if proc.returncode == 0 else (proc.stderr or "").strip()[-300:]
+            print(f"[yt-dlp] {'al dia' if proc.returncode == 0 else 'no se pudo actualizar'}: {msg}", flush=True)
+        except Exception as exc:  # nunca debe tumbar la app
+            print(f"[yt-dlp] error al actualizar: {exc}", flush=True)
+        time.sleep(max(1.0, YTDLP_UPDATE_HOURS) * 3600)
 
 
 @app.on_event("shutdown")

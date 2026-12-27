@@ -10,7 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
     MEDIA_ROOTS= \
     PUID= \
     PGID= \
-    UMASK=002
+    UMASK=002 \
+    PYTHONUSERBASE=/data/.local
 
 # yt-dlp needs a JS runtime to deobfuscate YouTube's signature cipher;
 # without it, downloads fail with "HTTP Error 403: Forbidden".
