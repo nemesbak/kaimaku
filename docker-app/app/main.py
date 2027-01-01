@@ -621,6 +621,34 @@ def year_from_contents(folder: Path) -> int | None:
     return None
 
 
+def pick_work_names(folder_name: str, shown: str | None, original: str | None) -> list[str]:
+    """Nombres por los que se conoce la obra. Normalmente el de la carpeta; pero si el título que
+    enseña el servidor ES el original y la carpeta lleva una traducción que no se le parece
+    (2027-01-01: «Animal», carpeta «Old Dog, New Tricks» -> un vídeo casero de dibujos), se usa ese.
+    Sin título original no se toca nada: «Wednesday»/«Miércoles» se busca por el de la carpeta."""
+    def plain(text: str | None) -> str:
+        return normalize((text or "").replace("&", " and "))
+
+    title, folder = plain(shown), plain(folder_name)
+    if len(title) < 3 or title != plain(original) or title in folder or folder in title:
+        return [folder_name]
+    if {w for w in folder.split() if len(w) >= 4} & set(title.split()):
+        return [folder_name]
+    return [shown or folder_name]
+
+
+def work_names(destination: Path, folder_name: str, anime: bool) -> list[str]:
+    if anime:  # los openings de anime se suben con el título internacional, que es el de la carpeta
+        return [folder_name]
+    root = root_for(destination)
+    entry = server_entry(root, destination.name) if root else None
+    return pick_work_names(folder_name, (entry or {}).get("name"), (entry or {}).get("original"))
+
+
+def score_for_names(names: list[str], year: int | None, video: dict[str, Any], anime: bool = True) -> float:
+    return max(score_auto_candidate(n, year, video, anime) for n in names)
+
+
 def auto_search_candidates(destination: Path, limit: int = 8) -> tuple[str, int | None, list[dict[str, Any]]]:
     name, year = parse_folder_name(destination.name)
     if year is None:
@@ -628,7 +656,8 @@ def auto_search_candidates(destination: Path, limit: int = 8) -> tuple[str, int 
     root = root_for(destination)
     # La carpeta (anime/) o el nombre de la biblioteca en Jellyfin ("Anime") deciden.
     anime = root is None or is_anime_library(root.name) or is_anime_library(library_ref(root)["label"])
-    queries = build_auto_queries(name, anime, year)
+    names = work_names(destination, name, anime)
+    queries = build_auto_queries(names[0], anime, year)
 
     seen: set[str] = set()
     candidates: list[dict[str, Any]] = []
@@ -654,7 +683,7 @@ def auto_search_candidates(destination: Path, limit: int = 8) -> tuple[str, int 
                         "thumbnail": thumbnail,
                         "webpage_url": video.get("webpage_url") or video.get("url") or f"https://www.youtube.com/watch?v={video_id}",
                         "embed_url": f"https://www.youtube.com/embed/{video_id}",
-                        "score": round(score_auto_candidate(name, year, video, anime), 3),
+                        "score": round(score_for_names(names, year, video, anime), 3),
                         "query": query,
                     }
                 )
@@ -758,7 +787,7 @@ def _fetch_poster_index_for(base: str, token: str) -> dict[tuple[str, str], dict
     same share at a different internal path than Kaimaku)."""
     out: dict[tuple[str, str], dict[str, Any]] = {}
     payload = sc.server_call(
-        base, "/Items?Recursive=true&IncludeItemTypes=Movie,Series&Fields=Path&EnableImages=true&Limit=100000",
+        base, "/Items?Recursive=true&IncludeItemTypes=Movie,Series&Fields=Path,OriginalTitle&EnableImages=true&Limit=100000",
         token=token, timeout=30,
     ) or {}
     for entry in payload.get("Items") or []:
@@ -769,7 +798,8 @@ def _fetch_poster_index_for(base: str, token: str) -> dict[tuple[str, str], dict
         folder = p.name if entry.get("IsFolder", True) else p.parent.name
         library = p.parent.name if entry.get("IsFolder", True) else p.parent.parent.name
         has_image = bool((entry.get("ImageTags") or {}).get("Primary"))
-        out[(library.lower(), folder.lower())] = {"id": entry.get("Id"), "base": base, "token": token, "has_image": has_image}
+        out[(library.lower(), folder.lower())] = {"id": entry.get("Id"), "base": base, "token": token, "has_image": has_image,
+                                                    "name": entry.get("Name"), "original": entry.get("OriginalTitle")}
     return out
 
 
@@ -795,7 +825,7 @@ def reset_poster_index() -> None:
         _poster_index_at = 0.0
 
 
-def find_poster_ref(root: Path, folder_name: str) -> dict[str, Any] | None:
+def server_entry(root: Path, folder_name: str) -> dict[str, Any] | None:
     idx = poster_index()
     # El servidor puede llamar a la carpeta de la biblioteca distinto que aqui
     # (/movies en Jellyfin, /host/pelis en Kaimaku): se prueban todos los nombres.
@@ -805,9 +835,14 @@ def find_poster_ref(root: Path, folder_name: str) -> dict[str, Any] | None:
             names.add(Path(info["location"]).name.lower())
     for library in names:
         entry = idx.get((library, folder_name.lower()))
-        if entry and entry.get("has_image"):
+        if entry:
             return entry
     return None
+
+
+def find_poster_ref(root: Path, folder_name: str) -> dict[str, Any] | None:
+    entry = server_entry(root, folder_name)
+    return entry if entry and entry.get("has_image") else None
 
 
 # ---------------------------------------------------------------------------
@@ -1054,6 +1089,7 @@ def revalidate_installed() -> list[str]:
         root = root_for(dest)
         anime = root is None or is_anime_library(root.name) or is_anime_library(library_ref(root)["label"])
         name, year = parse_folder_name(dest.name)
+        names = work_names(dest, name, anime)
         # Audio y video pueden venir de videos distintos: cada uno se juzga por su origen.
         dropped: list[tuple[str, float, str]] = []
         for asset, rel in (("audio", THEME_AUDIO), ("video", THEME_VIDEO)):
@@ -1064,8 +1100,11 @@ def revalidate_installed() -> list[str]:
                 continue
             # Misma nota que al instalar: la duracion tambien cuenta (sin ella, lo recien
             # instalado quedaba ~0,1 por debajo y la revalidacion lo borraba).
-            score = score_auto_candidate(name, year, {"title": src.get("title"), "uploader": src.get("uploader"),
-                                                      "duration": src.get("duration") or 120}, anime)
+            # Un tema que empieza por el nombre de la carpeta y pasó sin dudas (sin IA) se respeta
+            # aunque el servidor enseñe otro título («The Trial (Il Processo) - opening credits»).
+            valid = names if src.get("ai") or not _starts_as_title(src.get("title") or "", normalize(name)) else [*names, name]
+            score = score_for_names(valid, year, {"title": src.get("title"), "uploader": src.get("uploader"),
+                                                  "duration": src.get("duration") or 120}, anime)
             if score >= REVALIDATE_MIN_SCORE:
                 continue
             target = dest / rel
@@ -1137,8 +1176,10 @@ def ai_pick(item: dict[str, Any], candidates: list[dict[str, Any]], min_score: f
     name, year = parse_folder_name(dest.name)
     kind = "serie" if item.get("kind") == "series" else "pelicula"
     root = root_for(dest)
-    if root is None or is_anime_library(root.name):
+    anime = root is None or is_anime_library(root.name)
+    if anime:
         kind += " (anime/animacion)"
+    name = work_names(dest, name, anime)[0]
     nname = normalize(name)
     generic = len(nname.split()) <= 2 and len(nname) <= 12
 
@@ -1286,8 +1327,9 @@ def run_auto_scan(trigger: str = "schedule") -> dict[str, Any]:
                 sname, syear = parse_folder_name(Path(item["path"]).name)
                 sroot = root_for(Path(item["path"]))
                 sanime = sroot is None or is_anime_library(sroot.name) or is_anime_library(library_ref(sroot)["label"])
+                snames = work_names(Path(item["path"]), sname, sanime)
                 candidates = sorted(
-                    ({**c, "score": round(score_auto_candidate(sname, syear, c, sanime), 3)} for c in stored.get("candidates") or []),
+                    ({**c, "score": round(score_for_names(snames, syear, c, sanime), 3)} for c in stored.get("candidates") or []),
                     key=lambda c: c["score"], reverse=True)
             else:
                 candidates = None

@@ -38,3 +38,22 @@ def test_obra_anterior_puntua_menos():
     serie = m.score_auto_candidate("Harry Potter", 2026, video("Harry Potter (2026) Opening Credits"), False)
     peli = m.score_auto_candidate("Harry Potter", 2026, video("Harry Potter 2001 Opening Credits"), False)
     assert serie > peli
+
+
+def test_carpeta_con_titulo_traducido_usa_el_del_servidor():
+    assert m.pick_work_names("Old Dog, New Tricks", "Animal", "Animal") == ["Animal"]
+    assert m.pick_work_names("Locked Up", "Vis a vis", "Vis a Vis") == ["Vis a vis"]
+    video = {"title": "An Old Dog New Tricks (opening)", "duration": 29}
+    assert m.score_for_names(["Animal"], 2025, video, anime=False) < m.AI_MIN_SCORE
+
+
+def test_carpeta_normal_no_cambia():
+    for folder, shown, original in (
+        ("Game of Thrones", "Juego de tronos", "Game of Thrones"),
+        ("Fast and Furious 6", "Fast & Furious 6", "Fast & Furious 6"),
+        ("Hora punta 3", "Hora punta III", "Rush Hour 3"),
+        ("Lupin", None, None),
+        ("Wednesday", "Miércoles", None),
+        ("Dark", "Oscuro", "Dark"),
+    ):
+        assert m.pick_work_names(folder, shown, original) == [folder]
